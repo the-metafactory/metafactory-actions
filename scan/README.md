@@ -125,7 +125,8 @@ documented in the top-level README "Burn-in vs. enforce (`require_denylist` inpu
 
 **Fail-closed discipline:** any underlying **git** command that errors (bad
 range, non-git dir, shallow checkout where `origin/main` isn't fetched) exits `3`
-— never a false "clean". Files **> 1 MB** are not silently skipped: they surface
+— never a false "clean". So does a `gitleaks` that runs but gives no usable
+report; a missing `gitleaks` is a visible skip. Files **> 1 MB** are not silently skipped: they surface
 as an `oversize-unscanned` finding (`warn`, or `block` under a sensitive path)
 plus a notice, so a large unscanned blob is always visible.
 

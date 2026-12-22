@@ -37,12 +37,12 @@ on:
       gitleaks_version:
         type: string
         required: false
-        default: "8.18.4"
+        default: "8.30.1"
       gitleaks_sha256:
         description: "sha256 of gitleaks_<ver>_linux_x64.tar.gz (verified before use; mismatch ⇒ tier 1 skipped, never a tampered run)"
         type: string
         required: false
-        default: "ba6dbb656933921c775ee5a2d1c13a91046e7952e9d919f9bac4cec61d628e7d"
+        default: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
       require_denylist:
         description: "Fail closed when the tier-3 denylist secret is absent/empty on the trusted same-repo path. Set false ONLY during burn-in to degrade to tiers 1+2 + warn; leave true (default) when enforcing."
         type: boolean

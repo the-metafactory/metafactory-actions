@@ -57,6 +57,8 @@ export interface ShapePattern {
    * can't silently weaken unrelated shapes.
    */
   suppressInHex: boolean;
+  /** When true, the post ID of an X or Twitter status link is not flagged (see {@link isXPostId}): it is public. Opt-in per rule. */
+  suppressXPostId: boolean;
 }
 
 /**
@@ -185,6 +187,7 @@ interface RawPattern {
   paths: string[];
   allow: string[];
   suppress_in_hex?: string;
+  suppress_x_post_id?: string;
 }
 
 /**
@@ -236,6 +239,7 @@ export function parsePatternsYaml(text: string): ShapePattern[] {
       else if (key === "regex") cur.regex = unquoteScalar(val);
       else if (key === "flags") cur.flags = unquoteScalar(val);
       else if (key === "suppress_in_hex") cur.suppress_in_hex = unquoteScalar(val);
+      else if (key === "suppress_x_post_id") cur.suppress_x_post_id = unquoteScalar(val);
       else if (key === "id") cur.id = unquoteScalar(val);
     }
   }
@@ -264,6 +268,7 @@ export function parsePatternsYaml(text: string): ShapePattern[] {
       paths: r.paths,
       allow: r.allow.map((a) => new RegExp(a, allowFlags)),
       suppressInHex: r.suppress_in_hex === "true",
+      suppressXPostId: r.suppress_x_post_id === "true",
     } satisfies ShapePattern;
   });
 }
@@ -299,6 +304,13 @@ export function isHexEmbedded(line: string, start: number, len: number): boolean
   while (r < line.length && HEX_CHAR.test(line[r])) r++;
   const token = line.slice(l, r);
   return token.length >= HEX_EMBED_MIN_LEN && /[a-fA-F]/.test(token);
+}
+
+const X_STATUS_LINK_PREFIX = /https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/\w{1,15}\/status(?:es)?\/$/i;
+
+/** Whether the match at `start` directly follows `https://x.com/<handle>/status/` or its twitter.com form. */
+export function isXPostId(line: string, start: number): boolean {
+  return X_STATUS_LINK_PREFIX.test(line.slice(0, start));
 }
 
 /**
@@ -343,6 +355,7 @@ export function scanLineForShapes(
       if (p.suppressInHex && isHexEmbedded(line, m.index ?? 0, match.length)) {
         continue;
       }
+      if (p.suppressXPostId && isXPostId(line, m.index ?? 0)) continue;
       findings.push({
         tier: p.tier,
         ruleId: p.id,
