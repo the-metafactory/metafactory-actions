@@ -263,7 +263,9 @@ required check:
   including cache restores** — the tarball is re-verified before use and the binary
   re-extracted from it, so a poisoned cache cannot slip an unverified binary past the
   pin. A download flake or sha256 **mismatch** skips tier 1 (tiers 2+3 still gate)
-  rather than running an unverified/tampered binary. gitleaks runs against a
+  rather than running an unverified/tampered binary. A gitleaks that runs but gives
+  no usable report fails the gate (exit 3). The engine calls `gitleaks git` and
+  `gitleaks dir`, so do not pin a version without them, such as 8.18.4. gitleaks runs against a
   **pinned trusted config** (`--gitleaks-config`), so an in-tree `.gitleaks.toml`
   in the caller repo cannot disable tier 1.
 - The scan runs `bun` from a **trusted working directory** (`runner.temp`), never

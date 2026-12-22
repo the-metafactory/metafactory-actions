@@ -310,6 +310,16 @@ export function buildGitleaksArgs(opts: Options, bin: string, reportPath = "/dev
   return [bin, "protect", opts.staged ? "--staged" : "--no-banner", ...cfg, ...tail];
 }
 
+/** First line of gitleaks' stderr, without colour codes, for a fail-closed message. */
+function gitleaksError(stderr: string): string {
+  return stderr.replace(/\x1b\[[0-9;]*m/g, "").trim().split("\n")[0] || "no error output";
+}
+
+/**
+ * Run tier 1. A missing binary is a visible SKIP. A binary that ran but gave no
+ * usable report throws, so main() exits 3: v8.18.4 has no `git` or `dir`
+ * subcommand, and reporting that as a notice kept the gate green with tier 1 blind.
+ */
 function runGitleaks(opts: Options): GitleaksResult {
   const bin = process.env.MF_GITLEAKS_BIN || "gitleaks";
   const which = sh([process.platform === "win32" ? "where" : "which", bin], opts.cwd);
@@ -329,34 +339,33 @@ function runGitleaks(opts: Options): GitleaksResult {
   let raw = "";
   try {
     raw = readFileSync(reportPath, "utf8");
-  } catch {
-    // No report file — gitleaks errored before writing one (e.g. a bad range, or a
-    // config error). Best-effort tier-1: report it ran-without-output and let the
-    // fail-closed tiers 2/3 (which parse git themselves) gate the run.
-    return { ran: true, findings, masks, note: `tier1 gitleaks: ran but produced no report (exit ${res.code}) — see stderr` };
+  } catch (error) {
+    throw new Error(`gitleaks produced no report (exit ${res.code}): ${gitleaksError(res.stderr)} — failing closed`, { cause: error });
   } finally {
     try { unlinkSync(reportPath); } catch { /* temp report may be absent; nothing to clean up */ }
   }
-  const jsonStart = raw.indexOf("[");
-  if (jsonStart >= 0) {
-    try {
-      const arr = JSON.parse(raw.slice(jsonStart)) as Array<Record<string, unknown>>;
-      for (const g of arr) {
-        findings.push({
-          tier: 1,
-          ruleId: `gitleaks:${String(g.RuleID ?? "rule")}`,
-          class: "secret",
-          action: "block",
-          file: String(g.File ?? ""),
-          line: Number(g.StartLine ?? 0) || 0,
-          descriptor: "secret detected by gitleaks",
-        });
-        if (typeof g.Secret === "string") masks.push(g.Secret);
-        if (typeof g.Match === "string") masks.push(g.Match);
-      }
-    } catch {
-      return { ran: true, findings, masks, note: "tier1 gitleaks: ran but report was unparseable" };
-    }
+  let entries: Array<Record<string, unknown>>;
+  try {
+    entries = JSON.parse(raw) as Array<Record<string, unknown>>;
+  } catch (error) {
+    throw new Error(`gitleaks report was unparseable (exit ${res.code}): ${gitleaksError(res.stderr)} — failing closed`, { cause: error });
+  }
+  for (const g of entries) {
+    findings.push({
+      tier: 1,
+      ruleId: `gitleaks:${String(g.RuleID ?? "rule")}`,
+      class: "secret",
+      action: "block",
+      file: String(g.File ?? ""),
+      line: Number(g.StartLine ?? 0) || 0,
+      descriptor: "secret detected by gitleaks",
+    });
+    if (typeof g.Secret === "string") masks.push(g.Secret);
+    if (typeof g.Match === "string") masks.push(g.Match);
+  }
+  // gitleaks exits non-zero for leaks, so a failure exit with none is an error.
+  if (res.code !== 0 && findings.length === 0) {
+    throw new Error(`gitleaks failed with exit ${res.code} without a finding: ${gitleaksError(res.stderr)} — failing closed`);
   }
   return { ran: true, findings, masks, note: `tier1 gitleaks: ran (${findings.length} finding(s))` };
 }
