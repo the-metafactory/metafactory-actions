@@ -240,6 +240,30 @@ describe("platform-snowflake (class 8)", () => {
     const { findings } = scanLineForShapes(`channel_id: ${SNOWFLAKE_18}`, 1, "f.ts", [findPattern("platform-snowflake")]);
     expect(findings).toHaveLength(1);
   });
+  test("NEGATIVE: a post ID in an X or Twitter status link is public, not a platform ID leak", () => {
+    for (const url of [
+      `https://x.com/_some_user/status/${SNOWFLAKE_18}`,
+      `https://twitter.com/some_user/status/${SNOWFLAKE_18}?s=20`,
+      `http://www.twitter.com/u/statuses/${SNOWFLAKE_18}/photo/1`,
+      `https://mobile.twitter.com/u/status/${SNOWFLAKE_18}`,
+    ]) {
+      expect([url, scanLineForShapes(`see [post](${url})`, 1, "f.md", [findPattern("platform-snowflake")]).findings.length]).toEqual([url, 0]);
+    }
+  });
+  test("POSITIVE: only the post ID itself is exempt, and only on X or Twitter", () => {
+    for (const line of [
+      `https://discord.com/channels/${SNOWFLAKE_18}`,
+      `https://notx.com/u/status/${SNOWFLAKE_18}`,
+      `https://x.com.example.org/u/status/${SNOWFLAKE_18}`,
+      `https://example.org/x.com/u/status/${SNOWFLAKE_18}`,
+      `https://x.com/u/lists/${SNOWFLAKE_18}`,
+      `/status/${SNOWFLAKE_18}`,
+      `https://x.com/u/status/${SNOWFLAKE_18} guild ${SNOWFLAKE_18}`,
+      `https://x.com/u/status/${SNOWFLAKE_18}?ref=${SNOWFLAKE_18}`,
+    ]) {
+      expect([line, scanLineForShapes(line, 1, "f.md", [findPattern("platform-snowflake")]).findings.length]).toEqual([line, 1]);
+    }
+  });
   test("isHexEmbedded unit: exact boundaries", () => {
     // Token of exactly 32 with a letter → suppressed.
     const line32 = "a".repeat(14) + SNOWFLAKE_18; // 14+18 = 32
@@ -255,6 +279,8 @@ describe("platform-snowflake (class 8)", () => {
   });
   test("suppress_in_hex is opt-in: parsed true only for platform-snowflake", () => {
     expect(findPattern("platform-snowflake").suppressInHex).toBe(true);
+    expect(findPattern("platform-snowflake").suppressXPostId).toBe(true);
+    expect(findPattern("compliance-code").suppressXPostId).toBe(false);
     expect(findPattern("compliance-code").suppressInHex).toBe(false);
     expect(findPattern("seed-identity").suppressInHex).toBe(false);
   });
@@ -964,6 +990,39 @@ describe("F1 (re-review): diff mode scans the COMMITTED range via `gitleaks git 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a gitleaks run that scanned nothing fails CLOSED, never a silent green", () => {
+  async function scanWithFakeGitleaks(script: string): Promise<unknown> {
+    const dir = tmpRepo("mfa-gl-blind-");
+    const bin = join(dir, "fake-gitleaks");
+    const saved = process.env.MF_GITLEAKS_BIN;
+    try {
+      writeFileSync(join(dir, "base.ts"), "const ok = 1;\n");
+      git(["add", "-A"], dir);
+      git(["commit", "-qm", "base"], dir);
+      writeFileSync(bin, `#!/bin/sh\nfor a; do [ "$prev" = "--report-path" ] && out="$a"; prev="$a"; done\n${script}\n`, { mode: 0o755 });
+      process.env.MF_GITLEAKS_BIN = bin;
+      return await runScan(opts({ mode: "history", useGitleaks: true, cwd: dir })).then((r) => r.findings.length, (e: Error) => e.message);
+    } finally {
+      if (saved === undefined) delete process.env.MF_GITLEAKS_BIN;
+      else process.env.MF_GITLEAKS_BIN = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  test("a version without the subcommand writes no report → throws with gitleaks' own error", async () => {
+    expect(await scanWithFakeGitleaks(`echo 'Error: unknown command "git" for "gitleaks"' >&2; exit 1`)).toMatch(/gitleaks produced no report \(exit 1\).*unknown command.*failing closed/);
+  });
+  test("an unparseable report → throws", async () => {
+    expect(await scanWithFakeGitleaks(`printf '[{' > "$out"; exit 0`)).toMatch(/report was unparseable.*failing closed/);
+    expect(await scanWithFakeGitleaks(`: > "$out"; exit 0`)).toMatch(/report was unparseable.*failing closed/);
+  });
+  test("a failure exit with an empty report → throws", async () => {
+    expect(await scanWithFakeGitleaks(`echo '[]' > "$out"; exit 1`)).toMatch(/exit 1 without a finding.*failing closed/);
+  });
+  test("an empty report with exit 0 is a clean scan", async () => {
+    expect(await scanWithFakeGitleaks(`echo '[]' > "$out"; exit 0`)).toBe(0);
   });
 });
 
